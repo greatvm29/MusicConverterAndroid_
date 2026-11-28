@@ -150,7 +150,7 @@ object Converter {
         _state.update { s ->
             s.copy(
                 phase = Phase.CONVERTING,
-                songs = s.songs.map { item -> item.copy(status = SongStatus.PENDING) },
+                songs = s.songs.map { item -> item.copy(status = SongStatus.PENDING, error = null) },
                 doneCount = 0,
                 currentIndex = 0,
                 currentSongProgress = 0f,
@@ -216,7 +216,7 @@ object Converter {
                     coroutineContext.ensureActive()
                     Log.e(TAG, "Failed: ${song.title} (${song.url})", e)
                     failed++
-                    setStatus(i, SongStatus.FAILED, done = index)
+                    setStatus(i, SongStatus.FAILED, done = index, error = Engine.summarizeError(e))
                 } finally {
                     currentProcessId = null
                 }
@@ -347,10 +347,10 @@ object Converter {
             )
         }
 
-    private fun setStatus(index: Int, status: SongStatus, done: Int? = null) =
+    private fun setStatus(index: Int, status: SongStatus, done: Int? = null, error: String? = null) =
         _state.update { s ->
             val list = s.songs.toMutableList()
-            if (index in list.indices) list[index] = list[index].copy(status = status)
+            if (index in list.indices) list[index] = list[index].copy(status = status, error = error)
             s.copy(songs = list, doneCount = done ?: s.doneCount)
         }
 }
