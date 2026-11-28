@@ -16,7 +16,9 @@ enum class SongStatus(val label: String) {
 
 data class SongItem(
     val song: Song,
-    val status: SongStatus = SongStatus.PENDING
+    val status: SongStatus = SongStatus.PENDING,
+    /** Short reason shown under a failed song. */
+    val error: String? = null
 )
 
 enum class Phase { IDLE, EXTRACTING, CONVERTING, UPDATING }
