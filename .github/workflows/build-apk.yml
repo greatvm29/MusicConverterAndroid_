@@ -8,8 +8,12 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      - name: Show repo layout
+        run: ls -la
 
       - uses: actions/setup-java@v4
         with:
@@ -19,11 +23,26 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.10.2
+          cache-disabled: true
+
+      - name: Check Gradle repositories are reachable
+        continue-on-error: true
+        run: |
+          for u in \
+            https://dl.google.com/dl/android/maven2/ \
+            https://repo.maven.apache.org/maven2/ \
+            https://plugins.gradle.org/m2/ ; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 30 "$u" || true)
+            echo "HTTP $code  $u"
+          done
 
       - name: Assemble debug APK
-        run: gradle assembleDebug --no-daemon
+        run: |
+          gradle assembleDebug --stacktrace --no-daemon \
+            || gradle assembleDebug --stacktrace --no-daemon
 
       - uses: actions/upload-artifact@v4
         with:
           name: MusicConverter-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
