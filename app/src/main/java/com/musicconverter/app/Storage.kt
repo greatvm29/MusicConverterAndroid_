@@ -72,7 +72,7 @@ object Storage {
                 try {
                     val url = JSONObject(line).optString("url")
                     if (url.isNotBlank()) urls.add(url)
-                } catch (_: Exception) {
+                } catch (e: Exception) {
                     // ignore a corrupt line
                 }
             }
