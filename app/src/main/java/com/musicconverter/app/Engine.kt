@@ -6,7 +6,9 @@ import android.util.Log
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -78,6 +80,16 @@ object Engine {
         }
     }
 
+    /** Boils a long yt-dlp error down to the one line that matters. */
+    fun summarizeError(e: Throwable): String {
+        val text = e.message ?: e.toString()
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        val line = lines.lastOrNull { it.startsWith("ERROR") }
+            ?: lines.lastOrNull()
+            ?: e.javaClass.simpleName
+        return line.removePrefix("ERROR:").trim().take(220)
+    }
+
     // ---------------------------------------------------------------------
     // playlist.py
     // ---------------------------------------------------------------------
@@ -126,6 +138,9 @@ object Engine {
     /**
      * Downloads the best audio stream and converts it to a 192k MP3 in the app's
      * scratch folder. Returns the resulting file.
+     *
+     * Tries yt-dlp's default settings first; if that fails, retries once with the
+     * "android" YouTube client, which works in some cases where the default does not.
      */
     suspend fun downloadMp3(
         context: Context,
@@ -136,23 +151,48 @@ object Engine {
         val dir = Storage.workDir(context)
         val id = videoId(song.url)
         val output = File(dir, "$id.mp3")
-        if (output.exists()) output.delete()
 
-        val request = YoutubeDLRequest(song.url).apply {
-            addOption("-f", "bestaudio/best")
-            addOption("-x")
-            addOption("--audio-format", "mp3")
-            addOption("--audio-quality", "192K")
-            addOption("--no-playlist")
-            addOption("-o", File(dir, "$id.%(ext)s").absolutePath)
+        // Each attempt = extra yt-dlp options on top of the common ones.
+        val attempts: List<List<Pair<String, String>>> = listOf(
+            emptyList(),
+            listOf("--extractor-args" to "youtube:player_client=android")
+        )
+
+        val errors = mutableListOf<String>()
+
+        for (extra in attempts) {
+            ensureActive()
+            if (output.exists()) output.delete()
+
+            val request = YoutubeDLRequest(song.url).apply {
+                addOption("-f", "bestaudio/best")
+                addOption("-x")
+                addOption("--audio-format", "mp3")
+                addOption("--audio-quality", "192K")
+                addOption("--no-playlist")
+                addOption("-o", File(dir, "$id.%(ext)s").absolutePath)
+                extra.forEach { (name, value) -> addOption(name, value) }
+            }
+
+            try {
+                YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+                    onProgress(progress.coerceIn(0f, 100f))
+                }
+                if (output.isFile) return@withContext output
+                errors.add("MP3 not created")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // If the user pressed Stop, the killed process lands here: don't retry.
+                ensureActive()
+                Log.w(TAG, "Download attempt failed for ${song.url}", e)
+                errors.add(summarizeError(e))
+            }
         }
 
-        YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
-            onProgress(progress.coerceIn(0f, 100f))
-        }
-
-        if (!output.isFile) throw IllegalStateException("MP3 not created: $id")
-        output
+        throw IllegalStateException(
+            if (errors.size > 1) "${errors.first()}\nRetry: ${errors.last()}" else errors.firstOrNull() ?: "Download failed"
+        )
     }
 
     private fun videoId(url: String): String =
